@@ -174,7 +174,13 @@ impl<'a> Parser<'a> {
 
                             // if CharData, then Name then ttl_class_type
                             Token::CharData(data) => {
-                                cx.current_name = Some(Name::parse(&data, cx.origin.as_ref())?);
+                                let name = Name::parse(&data, cx.origin.as_ref())?;
+                                if !name.is_fqdn() {
+                                    return Err(ParseError::from(format!(
+                                        "relative owner name {data} is not allowed without an origin"
+                                    )));
+                                }
+                                cx.current_name = Some(name);
                                 State::TtlClassType { rr_started: true }
                             }
 
@@ -527,6 +533,24 @@ $ORIGIN deeper
             ["deeper.sub.example.com.", "www.sub.example.com."],
             "unexpected owners: {owners:?}"
         );
+    }
+
+    #[test]
+    fn test_relative_owner_without_origin() {
+        // https://github.com/hickory-dns/hickory-dns/issues/3954
+        let zone_data = "www 60 IN A 192.0.2.1\n$ORIGIN example.com.\n";
+        let result = Parser::new(zone_data, None, None).parse();
+        assert!(
+            result
+                .as_ref()
+                .is_err_and(|e| e.to_string().contains("relative owner name www")),
+            "unexpected result: {result:#?}"
+        );
+
+        let zone_data = "www.example.com. 60 IN A 192.0.2.1\n$ORIGIN example.com.\n";
+        let (_, records) = Parser::new(zone_data, None, None).parse().unwrap();
+        let rrset = records.values().next().unwrap();
+        assert_eq!(rrset.name(), &Name::from_str("www.example.com.").unwrap());
     }
 
     #[test]
